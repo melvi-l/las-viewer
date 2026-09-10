@@ -2,7 +2,7 @@
 
 typedef struct Point { // 10
     i16 x, y, z;       // 2 * 3 = 6
-    u32 rgba;          // 4
+    u8 r, g, b, a;     // 4 * 1 = 4
 } Point;
 
 typedef struct Cloud {

@@ -1,4 +1,6 @@
 #include "plateform.h"
+#include "tracy/Tracy.hpp"
+#include <vulkan/vulkan_core.h>
 
 // @plateform_vulkan
 static const char **platform_get_required_instance_extensions(void *context, u32 *count) {
@@ -8,6 +10,7 @@ static const char **platform_get_required_instance_extensions(void *context, u32
 }
 
 static VkResult platform_create_surface(void *context, VkInstance instance, VkSurfaceKHR *surface) {
+    ZoneScopedN("plat_create_surface");
     assert(instance != NULL);
     Platform *platform = (Platform *)context;
     printf("[GLFW]::VkSurface\n");

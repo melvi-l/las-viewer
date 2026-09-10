@@ -5,6 +5,7 @@
 static Reload r = {};
 
 #include "plateform.cpp"
+#include <tracy/Tracy.hpp>
 
 void init(Application *app) {
     app->scratch = arena_create(ARENA_DEFAULT_BLOCK_SIZE);
@@ -24,9 +25,12 @@ bool update(Application *app) {
     if (plat_should_close(&app->platform)) {
         return false;
     }
+    ZoneScopedN("frame");
     plat_poll_events(&app->platform);
 
     r.api.update(app);
+
+    FrameMark;
     return true;
 }
 
@@ -39,6 +43,7 @@ int main() {
     for (;;) {
         r_poll(&r, &app);
         if (!update(&app)) break;
+        FrameMark;
     }
     destroy(&app);
     return 0;

@@ -2,6 +2,8 @@
 #define BASE_IMPLEMENTATION
 #include "common/api.h"
 
+#include <tracy/Tracy.hpp>
+
 #include "lib/cloud.cpp"
 #include "lib/renderer.cpp"
 
@@ -14,11 +16,11 @@ void lib_load(Application *app) {
         app->renderer = {};
         rd_init(&app->renderer, app->platform.api, app->scratch);
         app->cloud = {};
-        cd_init(&app->cloud);
         printf("Hello, Lib !\n");
         app->renderer.is_init = true;
     }
-    cd_update(&app->cloud);
+
+    cd_init(&app->cloud);
     memcpy(app->renderer.point_buffer.mapped_memory, app->cloud.points, app->renderer.point_buffer.count);
 }
 void lib_unload(Application *app) {
@@ -26,6 +28,12 @@ void lib_unload(Application *app) {
     printf("Goodbye, Lib !\n");
 }
 void lib_update(Application *app) {
+    ZoneScopedN("lib_update");
+    cd_update(&app->cloud);
+    {
+        ZoneScopedN("cloud_transfert")
+        memcpy(app->renderer.point_buffer.mapped_memory, app->cloud.points, app->renderer.point_buffer.count);
+    }
     rd_update(&app->renderer, app->platform.api, app->scratch);
 
     u32 image_index = rd_begin_frame(&app->renderer);

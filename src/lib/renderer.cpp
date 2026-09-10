@@ -1,6 +1,7 @@
 #include "common/base.h"
 #include "common/common.h"
 #include "host/plateform.h"
+#include "tracy/Tracy.hpp"
 #include <vulkan/vulkan_core.h>
 
 #define MAX_FRAMES_IN_FLIGHT 2
@@ -42,48 +43,62 @@ bool has_layer(u32 actual_count, VkLayerProperties *actual_props, const char *co
 bool get_layers(Arena *arena, u32 *layer_count, const char ***layer_names);
 
 static bool rd_create_surface(Renderer *rd, PlatformApi plat_api) {
+    ZoneScopedN("rd_surface");
     VKTRY(plat_api.create_surface(plat_api.context, rd->instance, &rd->surface),
           "[VK] surface creation failed");
     return true;
 }
 
 static bool rd_create_instance(Renderer *rd, PlatformApi plat_api, Arena *scratch) {
+    ZoneScopedN("rd_instance");
     ArenaTemp temp = arena_temp_begin(scratch);
     u32 extension_count;
     const char **extension_names = NULL;
 
-    printf("[VK] instance extension:\n");
-    if (!get_extensions(temp.arena, plat_api, &extension_count, &extension_names)) {
-        fprintf(stderr, "[VK] failed to resolve instance extensions\n");
-        return false;
+    {
+        ZoneScopedN("rd_instance::extensions");
+        printf("[VK] instance extension:\n");
+        if (!get_extensions(temp.arena, plat_api, &extension_count, &extension_names)) {
+            fprintf(stderr, "[VK] failed to resolve instance extensions\n");
+            return false;
+        }
     }
 
     u32 layer_count;
     const char **layer_names = NULL;
-    printf("[VK] instance layers:\n");
-    if (!get_layers(temp.arena, &layer_count, &layer_names)) {
-        fprintf(stderr, "[VK] failed to resolve validation layers\n");
-        return false;
+    {
+        ZoneScopedN("rd_instance::extensions");
+
+        printf("[VK] instance layers:\n");
+        if (!get_layers(temp.arena, &layer_count, &layer_names)) {
+            fprintf(stderr, "[VK] failed to resolve validation layers\n");
+            return false;
+        }
     }
-    const VkApplicationInfo appInfo = {
-        .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
-        .pApplicationName = "Point cloud viewer",
-        .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
-        .pEngineName = "rocamadour",
-        .engineVersion = VK_MAKE_VERSION(0, 0, 1),
-        .apiVersion = VK_API_VERSION_1_3};
 
-    const VkInstanceCreateInfo createInfo = {
-        .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
-        .pApplicationInfo = &appInfo,
-        .enabledLayerCount = layer_count,
-        .ppEnabledLayerNames = layer_names,
-        .enabledExtensionCount = extension_count,
-        .ppEnabledExtensionNames = extension_names,
-    };
+    {
+        ZoneScopedN("rd_instance::creation");
 
-    VKTRY(vkCreateInstance(&createInfo, NULL, &rd->instance),
-          "[VK] failed to create instance");
+        const VkApplicationInfo appInfo = {
+            .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+            .pApplicationName = "Point cloud viewer",
+            .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
+            .pEngineName = "rocamadour",
+            .engineVersion = VK_MAKE_VERSION(0, 0, 1),
+            .apiVersion = VK_API_VERSION_1_3};
+
+        const VkInstanceCreateInfo createInfo = {
+            .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+            .pApplicationInfo = &appInfo,
+            .enabledLayerCount = layer_count,
+            .ppEnabledLayerNames = layer_names,
+            .enabledExtensionCount = extension_count,
+            .ppEnabledExtensionNames = extension_names,
+        };
+
+        VKTRY(vkCreateInstance(&createInfo, NULL, &rd->instance),
+              "[VK] failed to create instance");
+    }
 
     printf("[VK]::Instance\n");
     arena_temp_end(temp);
@@ -110,16 +125,34 @@ const u32 required_device_extension_count = sizeof(required_device_extension_nam
                                             sizeof(required_device_extension_names[0]);
 
 static bool rd_create_physical_device(Renderer *rd, Arena *scratch) {
+    ZoneScopedN("rd_physical_device");
     ArenaTemp temp = arena_temp_begin(scratch);
 
-    u32 physical_device_count = 0;
-    VKTRY(vkEnumeratePhysicalDevices(rd->instance, &physical_device_count, NULL),
-          "[VK] failed to enumerate physical devices.");
-    VkPhysicalDevice *physical_devices = ARENA_PUSH_ARRAY(temp.arena, physical_device_count, VkPhysicalDevice);
+    {
+        ZoneScopedN("rd_physical_device::enumerate");
 
-    VKTRY(vkEnumeratePhysicalDevices(rd->instance, &physical_device_count, physical_devices),
-          "[VK] failed to retrieve physical devices");
-    rd->physical_device = physical_devices[0];
+        u32 physical_device_count = 0;
+
+        VKTRY(
+            vkEnumeratePhysicalDevices(rd->instance, &physical_device_count, nullptr),
+            "[VK] failed to enumerate physical devices");
+
+        VkPhysicalDevice *physical_devices = nullptr;
+
+        physical_devices =
+            ARENA_PUSH_ARRAY(
+                temp.arena,
+                physical_device_count,
+                VkPhysicalDevice);
+        VKTRY(
+            vkEnumeratePhysicalDevices(
+                rd->instance,
+                &physical_device_count,
+                physical_devices),
+            "[VK] failed to retrieve physical devices");
+
+        rd->physical_device = physical_devices[0];
+    }
 
     // verify 1.3 support
     VkPhysicalDeviceProperties2 physical_device_properties = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
@@ -130,23 +163,26 @@ static bool rd_create_physical_device(Renderer *rd, Arena *scratch) {
     }
 
     // verify swapchain extension
-    u32 extension_count = 0;
-    VKTRY(vkEnumerateDeviceExtensionProperties(rd->physical_device, NULL, &extension_count, NULL),
-          "[VK] failed to enumrate device extension");
-    VkExtensionProperties *extension_properties = ARENA_PUSH_ARRAY(temp.arena, extension_count, VkExtensionProperties);
-    vkEnumerateDeviceExtensionProperties(rd->physical_device, NULL, &extension_count, extension_properties);
+    {
+        ZoneScopedN("rd_physical_device::swapchain_extension");
+        u32 extension_count = 0;
+        VKTRY(vkEnumerateDeviceExtensionProperties(rd->physical_device, NULL, &extension_count, NULL),
+              "[VK] failed to enumerate device extension");
+        VkExtensionProperties *extension_properties = ARENA_PUSH_ARRAY(temp.arena, extension_count, VkExtensionProperties);
+        vkEnumerateDeviceExtensionProperties(rd->physical_device, NULL, &extension_count, extension_properties);
 
-    bool supports_swapchain = false;
-    for (u32 i = 0; i < required_device_extension_count; i++) {
-        printf("[VK] swapchain extension:\n");
-        if (has_extension(extension_count, extension_properties, required_device_extension_names[i])) {
-            supports_swapchain = true;
-            break;
+        bool supports_swapchain = false;
+        for (u32 i = 0; i < required_device_extension_count; i++) {
+            printf("[VK] swapchain extension:\n");
+            if (has_extension(extension_count, extension_properties, required_device_extension_names[i])) {
+                supports_swapchain = true;
+                break;
+            }
         }
-    }
-    if (!supports_swapchain) {
-        fprintf(stderr, "[VK] physical device does not support swapchain\n");
-        return false;
+        if (!supports_swapchain) {
+            fprintf(stderr, "[VK] physical device does not support swapchain\n");
+            return false;
+        }
     }
 
     // verify dynamic rendering feature
@@ -164,6 +200,7 @@ static bool rd_create_physical_device(Renderer *rd, Arena *scratch) {
 }
 
 static bool rd_create_queue(Renderer *rd, Arena *scratch) {
+    ZoneScopedN("rd_queue");
     ArenaTemp temp = arena_temp_begin(scratch);
 
     bool found_graphic = false;
@@ -225,6 +262,7 @@ static bool rd_create_queue(Renderer *rd, Arena *scratch) {
 
 // @logical
 static bool rd_create_logical_device(Renderer *rd) {
+    ZoneScopedN("rd_logical_device");
     f32 queue_priority = 1.f;
     VkDeviceQueueCreateInfo device_queue_info[2] = {
         {
@@ -260,6 +298,7 @@ static bool rd_create_logical_device(Renderer *rd) {
 
 // @swapchain
 static bool rd_create_swapchain(Renderer *rd, PlatformApi plat_api, Arena *scratch) {
+    ZoneScopedN("rd_swapchain");
     ArenaTemp temp = arena_temp_begin(scratch);
 
     bool is_recreating = rd->swapchain.image_count != 0;
@@ -426,6 +465,7 @@ static bool rd_destroy_swapchain(Renderer *rd) {
 }
 
 static bool rd_create_frame_context(Renderer *rd) {
+    ZoneScopedN("rd_frame_context");
     u32 frame_count = rd->inflight_count;
     RdFrameContext *frames = ARENA_PUSH_ARRAY(rd->arena, frame_count, RdFrameContext);
 
@@ -503,6 +543,7 @@ bool create_buffer(VkDevice device, VkPhysicalDevice physical_device, VkDeviceSi
     return true;
 }
 static bool rd_create_point_buffer(Renderer *rd, u64 count, u32 element_size) {
+    ZoneScopedN("rd_point_buffer");
     RdHostBuffer buffer = {};
     buffer.count = count;
     buffer.size = count * element_size;
@@ -529,6 +570,7 @@ static bool rd_create_point_buffer(Renderer *rd, u64 count, u32 element_size) {
 
 // @pipeline
 static bool rd_create_pipeline(Renderer *rd, Arena *scratch) {
+    ZoneScopedN("rd_pipeline");
     ArenaTemp temp = arena_temp_begin(scratch);
     RdPipeline p = {};
 
@@ -577,7 +619,7 @@ static bool rd_create_pipeline(Renderer *rd, Arena *scratch) {
         {.location = 1,
          .binding = 0,
          .format = VK_FORMAT_R8G8B8A8_UINT,
-         .offset = offsetof(Point, rgba)}};
+         .offset = offsetof(Point, r)}};
     VkPipelineVertexInputStateCreateInfo vertex_input_info = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
         .vertexBindingDescriptionCount = 1,
@@ -679,6 +721,7 @@ static bool rd_init(Renderer *rd, PlatformApi plat_api, Arena *scratch) {
 
 void transition_image_layout(VkCommandBuffer command_buffer, VkImage image, VkImageLayout old_layout, VkImageLayout new_layout, VkAccessFlags2 src_access_mask, VkAccessFlags2 dst_access_mask, VkPipelineStageFlags2 src_stage_mask, VkPipelineStageFlags2 dst_stage_mask, u32 src_queue_family_index, u32 dst_queue_family_index, VkImageAspectFlagBits image_aspect);
 static u32 rd_begin_frame(Renderer *rd) {
+    ZoneScopedN("frame_begin");
     RdFrameContext *frame = &rd->frames[rd->frame_index];
 
     VKTRY(vkWaitForFences(rd->device, 1, &frame->render_fence, true, UINT64_MAX),
@@ -742,6 +785,7 @@ static bool rd_update(Renderer *rd, PlatformApi plat_api, Arena *scratch) {
 }
 
 static bool rd_render_cloud(Renderer *rd) {
+    ZoneScopedN("frame_command");
     VkCommandBuffer *cmd_buffer = &rd->frames[rd->frame_index].cmd_buffer;
 
     vkCmdBindPipeline(*cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, rd->pipeline.handle);
@@ -758,6 +802,7 @@ static bool rd_render_cloud(Renderer *rd) {
 }
 
 static bool rd_end_frame(Renderer *rd, u32 image_index) {
+    ZoneScopedN("frame_end");
     RdFrameContext *frame = &rd->frames[rd->frame_index];
     VkCommandBuffer *cmd_buffer = &rd->frames[rd->frame_index].cmd_buffer;
 
