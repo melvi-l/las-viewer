@@ -27,12 +27,12 @@ void lib_unload(Application *app) {
     (void)app;
     printf("Goodbye, Lib !\n");
 }
-void lib_update(Application *app) {
+void lib_update(Application *app, f64 delta_time) {
     ZoneScopedN("lib_update");
-    cd_update(&app->cloud);
+    cd_update(&app->cloud, delta_time);
     {
         ZoneScopedN("cloud_transfert")
-        memcpy(app->renderer.point_buffer.mapped_memory, app->cloud.points, app->renderer.point_buffer.count);
+            memcpy(app->renderer.point_buffer.mapped_memory, app->cloud.points, app->renderer.point_buffer.count);
     }
     rd_update(&app->renderer, app->platform.api, app->scratch);
 

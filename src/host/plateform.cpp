@@ -71,6 +71,11 @@ bool plat_should_close(Platform *plat) {
     return glfwWindowShouldClose(plat->window);
 }
 
+// in millisecond
+f64 plat_get_time() {
+    return glfwGetTime() * 1000;
+}
+
 void plat_poll_events(Platform *plat) {
     glfwPollEvents();
     plat_update_framebuffer_size(plat);

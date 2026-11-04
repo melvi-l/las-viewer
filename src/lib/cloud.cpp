@@ -27,12 +27,12 @@ static bool cd_init(Cloud *cloud) {
     }
     return true;
 }
-static bool cd_update(Cloud *cloud) {
+static bool cd_update(Cloud *cloud, f64 delta_time) {
     ZoneScopedN("update_cloud");
     for (u64 i = 0; i < cloud->point_count; i++) {
         Point *point = &cloud->points[i];
-        point->x += 1;
-        point->y += 1;
+        point->x += i16(delta_time * 10);
+        point->y += i16(delta_time * 10);
         // point->z += 1;
     }
     return true;
