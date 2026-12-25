@@ -724,11 +724,24 @@ typedef union m_vec3 {
 
 typedef union m_vec4 {
     struct {
-        f32 x, y, z, w;
+        union {
+            struct {
+                f32 x, y, z;
+            };
+            m_vec3 xyz;
+        };
+        f32 w;
     };
     struct {
-        f32 r, g, b, a;
+        union {
+            struct {
+                f32 r, g, b;
+            };
+            m_vec3 rgb;
+        };
+        f32 a;
     };
+
     f32 element[4];
 
 #ifdef MM_USE_SIMD_SSE
@@ -835,6 +848,22 @@ static inline m_vec3 m_norm_v3(m_vec3 vec3) {
     return m_scamul_v3f(vec3, m_inv_sqrt(m_dot_v3(vec3, vec3)));
 }
 
+static inline m_vec4 m_v4_v3(m_vec3 vector, f32 w) {
+    m_vec4 result;
+
+#ifdef MM_USE_SIMD_SSE
+    result.SSE = _mm_setr_ps(vector.x, vector.y, vector.z, w);
+#elif defined(MM_USE_SIMD_NEON)
+    float32x4_t v = {vector.x, vector.y, vector.z, w};
+    result.NEON = v;
+#else
+    result.xyz = vector;
+    result.w = w;
+#endif
+
+    return result;
+}
+
 static inline m_vec4 m_linear_combine_m4_v4(m_mat4 mat4, m_vec4 vec4) {
     m_vec4 result;
 #ifdef MM_USE_SIMD_SSE
@@ -892,6 +921,59 @@ static inline m_mat4 m_mul_mat4(m_mat4 left, m_mat4 right) {
     result.columns[3] = m_linear_combine_m4_v4(left, right.columns[3]);
 
     return result;
+}
+
+static inline m_mat4 m_transpose_m4(m_mat4 matrix) {
+    m_mat4 result;
+#ifdef MM_USE_SIMD_SSE
+    result = matrix;
+    _MM_TRANSPOSE4_PS(result.columns[0].SSE, result.columns[1].SSE, result.columns[2].SSE, result.columns[3].SSE);
+#elif defined(MM_USE_SIMD_NEON)
+    float32x4x4_t transposed = vld4q_f32((f32 *)matrix.columns);
+    result.columns[0].NEON = transposed.val[0];
+    result.columns[1].NEON = transposed.val[1];
+    result.columns[2].NEON = transposed.val[2];
+    result.columns[3].NEON = transposed.val[3];
+#else
+    result.elements[0][0] = matrix.elements[0][0];
+    result.elements[0][1] = matrix.elements[1][0];
+    result.elements[0][2] = matrix.elements[2][0];
+    result.elements[0][3] = matrix.elements[3][0];
+    result.elements[1][0] = matrix.elements[0][1];
+    result.elements[1][1] = matrix.elements[1][1];
+    result.elements[1][2] = matrix.elements[2][1];
+    result.elements[1][3] = matrix.elements[3][1];
+    result.elements[2][0] = matrix.elements[0][2];
+    result.elements[2][1] = matrix.elements[1][2];
+    result.elements[2][2] = matrix.elements[2][2];
+    result.elements[2][3] = matrix.elements[3][2];
+    result.elements[3][0] = matrix.elements[0][3];
+    result.elements[3][1] = matrix.elements[1][3];
+    result.elements[3][2] = matrix.elements[2][3];
+    result.elements[3][3] = matrix.elements[3][3];
+#endif
+    return result;
+}
+
+static inline m_mat4 m_inv_m4(m_mat4 matrix) {
+    m_vec3 c01 = m_cross_v3(matrix.columns[0].xyz, matrix.columns[1].xyz);
+    m_vec3 c23 = m_cross_v3(matrix.columns[2].xyz, matrix.columns[3].xyz);
+    m_vec3 b10 = m_sub_v3(m_scamul_v3f(matrix.columns[0].xyz, matrix.columns[1].w), m_scamul_v3f(matrix.columns[1].xyz, matrix.columns[0].w));
+    m_vec3 b32 = m_sub_v3(m_scamul_v3f(matrix.columns[2].xyz, matrix.columns[3].w), m_scamul_v3f(matrix.columns[3].xyz, matrix.columns[2].w));
+
+    float invdeterminant = 1.0f / (m_dot_v3(c01, b32) + m_dot_v3(c23, b10));
+    c01 = m_scamul_v3f(c01, invdeterminant);
+    c23 = m_scamul_v3f(c23, invdeterminant);
+    b10 = m_scamul_v3f(b10, invdeterminant);
+    b32 = m_scamul_v3f(b32, invdeterminant);
+
+    m_mat4 result;
+    result.columns[0] = m_v4_v3(m_add_v3(m_cross_v3(matrix.columns[1].xyz, b32), m_scamul_v3f(c23, matrix.columns[1].w)), -m_dot_v3(matrix.columns[1].xyz, c23));
+    result.columns[1] = m_v4_v3(m_sub_v3(m_cross_v3(b32, matrix.columns[0].xyz), m_scamul_v3f(c23, matrix.columns[0].w)), +m_dot_v3(matrix.columns[0].xyz, c23));
+    result.columns[2] = m_v4_v3(m_add_v3(m_cross_v3(matrix.columns[3].xyz, b10), m_scamul_v3f(c01, matrix.columns[3].w)), -m_dot_v3(matrix.columns[3].xyz, c01));
+    result.columns[3] = m_v4_v3(m_sub_v3(m_cross_v3(b10, matrix.columns[2].xyz), m_scamul_v3f(c01, matrix.columns[2].w)), +m_dot_v3(matrix.columns[2].xyz, c01));
+
+    return m_transpose_m4(result);
 }
 
 static inline m_mat4 m_look_at(m_vec3 eye, m_vec3 center, m_vec3 up) {

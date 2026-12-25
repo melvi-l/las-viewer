@@ -1,5 +1,6 @@
 struct UniformBuffer {
     float4x4 view_proj;
+    float4x4 view_proj_inv;
 };
 ConstantBuffer<UniformBuffer> ubo;
 

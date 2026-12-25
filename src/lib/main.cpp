@@ -42,7 +42,9 @@ void lib_update(Application *app, f64 delta_time) {
 
     u32 image_index = rd_begin_frame(&app->renderer);
 
-    rd_render_cloud(&app->renderer);
+    rd_render_grid(&app->renderer);
+    if (false)
+        rd_render_cloud(&app->renderer);
     rd_end_frame(&app->renderer, image_index);
 }
 

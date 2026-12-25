@@ -79,7 +79,7 @@ static bool rd_create_instance(Renderer *rd, PlatformApi plat_api, Arena *scratc
     {
         ZoneScopedN("rd_instance::creation");
 
-        const VkApplicationInfo appInfo = {
+        const VkApplicationInfo app_info = {
             .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
             .pApplicationName = "Point cloud viewer",
             .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
@@ -87,16 +87,16 @@ static bool rd_create_instance(Renderer *rd, PlatformApi plat_api, Arena *scratc
             .engineVersion = VK_MAKE_VERSION(0, 0, 1),
             .apiVersion = VK_API_VERSION_1_3};
 
-        const VkInstanceCreateInfo createInfo = {
+        const VkInstanceCreateInfo create_info = {
             .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
-            .pApplicationInfo = &appInfo,
+            .pApplicationInfo = &app_info,
             .enabledLayerCount = layer_count,
             .ppEnabledLayerNames = layer_names,
             .enabledExtensionCount = extension_count,
             .ppEnabledExtensionNames = extension_names,
         };
 
-        VKTRY(vkCreateInstance(&createInfo, NULL, &rd->instance),
+        VKTRY(vkCreateInstance(&create_info, NULL, &rd->instance),
               "[VK] failed to create instance");
     }
 
@@ -659,64 +659,20 @@ static bool rd_create_descriptors(Renderer *rd) {
 static bool rd_create_pipeline(Renderer *rd, Arena *scratch) {
     ZoneScopedN("rd_pipeline");
     ArenaTemp temp = arena_temp_begin(scratch);
-    RdPipeline p = {};
+    VkPipelineLayoutCreateInfo pipeline_layout_info = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = 1,
+        .pSetLayouts = &rd->descriptor_layout,
+        .pushConstantRangeCount = 0};
+    VKTRY(vkCreatePipelineLayout(rd->device, &pipeline_layout_info, NULL, &rd->pipelines_layout),
+          "Vulkan error: Failed to create pipelines layout");
 
-    Str shader_code = {0};
-    read_file(temp.arena, S("./build/shaders/point.spv"), &shader_code);
-    if (NEVER(shader_code.length % 4 != 0)) {
-        fprintf(stderr, "Shader byte code is not multiple of 4\n");
-        return false;
-    }
-    VkShaderModule shader_module;
-    VkShaderModuleCreateInfo createInfo = {
-        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        .codeSize = shader_code.length,
-        .pCode = (const u32 *)shader_code.data};
-    VKTRY(vkCreateShaderModule(rd->device, &createInfo, NULL, &shader_module),
-          "Vulkan error: Failed to create shader module");
-    VkPipelineShaderStageCreateInfo vertex_stage_info = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-        .stage = VK_SHADER_STAGE_VERTEX_BIT,
-        .module = shader_module,
-        .pName = "vertexMain"};
-    VkPipelineShaderStageCreateInfo fragment_stage_info = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-        .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-        .module = shader_module,
-        .pName = "fragmentMain"};
-    VkPipelineShaderStageCreateInfo shader_stages[] = {vertex_stage_info, fragment_stage_info};
-
+    // shared
     VkDynamicState dynamic_states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
     VkPipelineDynamicStateCreateInfo dynamic_state = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
         .dynamicStateCount = 2,
         .pDynamicStates = dynamic_states};
-
-    // VkVertexInputBindingDescription bindings[] = {};
-    VkVertexInputBindingDescription bindings[] = {{
-        .binding = 0,
-        .stride = sizeof(Point),
-        .inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
-    }};
-    VkVertexInputAttributeDescription attributes[] = {
-        {.location = 0,
-         .binding = 0,
-         .format = VK_FORMAT_R16G16B16_SINT,
-         .offset = offsetof(Point, x)},
-        {.location = 1,
-         .binding = 0,
-         .format = VK_FORMAT_R8G8B8A8_UINT,
-         .offset = offsetof(Point, r)}};
-    VkPipelineVertexInputStateCreateInfo vertex_input_info = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-        .vertexBindingDescriptionCount = 1,
-        .pVertexBindingDescriptions = bindings,
-        .vertexAttributeDescriptionCount = 2,
-        .pVertexAttributeDescriptions = attributes,
-    };
-    VkPipelineInputAssemblyStateCreateInfo input_assembly_info = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-        .topology = VK_PRIMITIVE_TOPOLOGY_POINT_LIST};
 
     VkPipelineViewportStateCreateInfo viewport_state = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
@@ -743,51 +699,147 @@ static bool rd_create_pipeline(Renderer *rd, Arena *scratch) {
         .attachmentCount = 1,
         .pAttachments = &color_blend_attachment};
 
-    if (rd->pipeline.layout == VK_NULL_HANDLE) {
-        printf("[VK]::PipelineLayout\n");
-    } else {
-        printf("[VK] recreating pipeline layout...\n");
-        p.layout = rd->pipeline.layout;
-    }
-    VkPipelineLayoutCreateInfo pipeline_layout_info = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-        .setLayoutCount = 1,
-        .pSetLayouts = &rd->descriptor_layout,
-        .pushConstantRangeCount = 0};
-    VKTRY(vkCreatePipelineLayout(rd->device, &pipeline_layout_info, NULL, &p.layout),
-          "Vulkan error: Failed to create pipeline layout");
-
     VkPipelineRenderingCreateInfo pipeline_rendering_info = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
         .colorAttachmentCount = 1,
         .pColorAttachmentFormats = &rd->swapchain.surface_format.format};
-    VkGraphicsPipelineCreateInfo pipeline_info = {
+
+    VkGraphicsPipelineCreateInfo base_info = {
         .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
         .pNext = &pipeline_rendering_info,
         .stageCount = 2,
-        .pStages = shader_stages,
-        .pVertexInputState = &vertex_input_info,
-        .pInputAssemblyState = &input_assembly_info,
+        .pStages = VK_NULL_HANDLE,
+        .pVertexInputState = VK_NULL_HANDLE,
+        .pInputAssemblyState = VK_NULL_HANDLE,
         .pViewportState = &viewport_state,
         .pRasterizationState = &raterizer,
         .pMultisampleState = &multisampling,
         .pColorBlendState = &color_blend_info,
         .pDynamicState = &dynamic_state,
-        .layout = p.layout,
+        .layout = rd->pipelines_layout,
         .renderPass = NULL,
     };
-    if (rd->pipeline.handle != VK_NULL_HANDLE) {
+
+    VkGraphicsPipelineCreateInfo grid_info = base_info, point_info = base_info;
+    VkShaderModule grid_shader_module, point_shader_module;
+    {
+
+        ZoneScopedN("rd_pipeline_grid");
+
+        // maybe export
+        Str shader_code = {0};
+        read_file(temp.arena, S("./build/shaders/triangle.spv"), &shader_code);
+        if (NEVER(shader_code.length % 4 != 0)) {
+            fprintf(stderr, "Shader byte code is not multiple of 4\n");
+            return false;
+        }
+        VkShaderModuleCreateInfo createInfo = {
+            .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+            .codeSize = shader_code.length,
+            .pCode = (const u32 *)shader_code.data};
+        VKTRY(vkCreateShaderModule(rd->device, &createInfo, NULL, &grid_shader_module),
+              "Vulkan error: Failed to create shader module");
+        VkPipelineShaderStageCreateInfo *shader_stages = ARENA_PUSH_ARRAY(temp.arena, 2, VkPipelineShaderStageCreateInfo);
+        shader_stages[0] = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                            .stage = VK_SHADER_STAGE_VERTEX_BIT,
+                            .module = grid_shader_module,
+                            .pName = "vertexMain"};
+        shader_stages[1] = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                            .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+                            .module = grid_shader_module,
+                            .pName = "fragmentMain"};
+
+        VkPipelineVertexInputStateCreateInfo *vertex_input_info = ARENA_PUSH_STRUCT(temp.arena, VkPipelineVertexInputStateCreateInfo);
+        vertex_input_info->sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+        VkPipelineInputAssemblyStateCreateInfo *input_assembly_info = ARENA_PUSH_STRUCT(temp.arena, VkPipelineInputAssemblyStateCreateInfo);
+        *input_assembly_info = {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+            .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+
+        grid_info.stageCount = 2;
+        grid_info.pStages = shader_stages;
+        grid_info.pVertexInputState = vertex_input_info;
+        grid_info.pInputAssemblyState = input_assembly_info;
+    }
+    {
+        ZoneScopedN("rd_pipeline_point");
+
+        Str shader_code = {0};
+        read_file(temp.arena, S("./build/shaders/point.spv"), &shader_code);
+        if (NEVER(shader_code.length % 4 != 0)) {
+            fprintf(stderr, "Shader byte code is not multiple of 4\n");
+            return false;
+        }
+        VkShaderModuleCreateInfo createInfo = {
+            .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+            .codeSize = shader_code.length,
+            .pCode = (const u32 *)shader_code.data};
+        VKTRY(vkCreateShaderModule(rd->device, &createInfo, NULL, &point_shader_module),
+              "Vulkan error: Failed to create shader module");
+        VkPipelineShaderStageCreateInfo *shader_stages = ARENA_PUSH_ARRAY(temp.arena, 2, VkPipelineShaderStageCreateInfo);
+        shader_stages[0] = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                            .stage = VK_SHADER_STAGE_VERTEX_BIT,
+                            .module = point_shader_module,
+                            .pName = "vertexMain"};
+        shader_stages[1] = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                            .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+                            .module = point_shader_module,
+                            .pName = "fragmentMain"};
+
+        VkVertexInputBindingDescription bindings[1] = {{
+            .binding = 0,
+            .stride = sizeof(Point),
+            .inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
+        }};
+        VkVertexInputAttributeDescription attributes[2] = {{.location = 0,
+                                                            .binding = 0,
+                                                            .format = VK_FORMAT_R16G16B16_SINT,
+                                                            .offset = offsetof(Point, x)},
+                                                           {.location = 1,
+                                                            .binding = 0,
+                                                            .format = VK_FORMAT_R8G8B8A8_UINT,
+                                                            .offset = offsetof(Point, r)}};
+        VkPipelineVertexInputStateCreateInfo *vertex_input_info = ARENA_PUSH_STRUCT(temp.arena, VkPipelineVertexInputStateCreateInfo);
+        *vertex_input_info = {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+            .vertexBindingDescriptionCount = 1,
+            .pVertexBindingDescriptions = bindings,
+            .vertexAttributeDescriptionCount = 2,
+            .pVertexAttributeDescriptions = attributes,
+        };
+        VkPipelineInputAssemblyStateCreateInfo *input_assembly_info = ARENA_PUSH_STRUCT(temp.arena, VkPipelineInputAssemblyStateCreateInfo);
+        *input_assembly_info = {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+            .topology = VK_PRIMITIVE_TOPOLOGY_POINT_LIST};
+
+        point_info.stageCount = 2;
+        point_info.pStages = shader_stages;
+        point_info.pVertexInputState = vertex_input_info;
+        point_info.pInputAssemblyState = input_assembly_info;
+    }
+
+    if (rd->grid_pipeline.handle != VK_NULL_HANDLE || rd->point_pipeline.handle != VK_NULL_HANDLE) {
         VKTRY(vkDeviceWaitIdle(rd->device), "[VK] failed to wait for device idle in order to dispose pipeline ressource");
-        vkDestroyPipeline(rd->device, rd->pipeline.handle, NULL);
+        vkDestroyPipeline(rd->device, rd->grid_pipeline.handle, NULL);
+        vkDestroyPipeline(rd->device, rd->point_pipeline.handle, NULL);
     } else {
         printf("[VK]::Pipeline\n");
     }
 
-    VKTRY(vkCreateGraphicsPipelines(rd->device, VK_NULL_HANDLE, 1, &pipeline_info, NULL, &p.handle),
-          "Vulkan error: Failed to create graphics pipeline");
-    vkDestroyShaderModule(rd->device, shader_module, NULL);
+    rd->grid_pipeline.layout = rd->pipelines_layout;
+    rd->point_pipeline.layout = rd->pipelines_layout;
 
-    rd->pipeline = p;
+    VkGraphicsPipelineCreateInfo infos[2] = {grid_info, point_info};
+    VkPipeline pipelines[2];
+
+    VKTRY(vkCreateGraphicsPipelines(rd->device, VK_NULL_HANDLE, 2, infos, NULL, pipelines),
+          "Vulkan error: Failed to create graphics pipeline");
+
+    rd->grid_pipeline.handle = pipelines[0];
+    rd->point_pipeline.handle = pipelines[1];
+
+    vkDestroyShaderModule(rd->device, grid_shader_module, NULL);
+    vkDestroyShaderModule(rd->device, point_shader_module, NULL);
     arena_temp_end(temp);
     return true;
 }
@@ -855,11 +907,16 @@ static u32 rd_begin_frame(Renderer *rd) {
         .colorAttachmentCount = 1,
         .pColorAttachments = &color_attachment_info};
 
+    VkViewport vp = {0., (f32)rd->swapchain.extent.height, (f32)rd->swapchain.extent.width, -(f32)rd->swapchain.extent.height, 0., 1.}; // vulkan ndc y down
+    VkRect2D scissor = {{0, 0}, rd->swapchain.extent};
+    vkCmdSetViewport(*cmd_buffer, 0., 1., &vp);
+    vkCmdSetScissor(*cmd_buffer, 0., 1., &scissor);
+
     vkCmdBeginRendering(*cmd_buffer, &rendering_info);
 
     vkCmdBindDescriptorSets(*cmd_buffer,
                             VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            rd->pipeline.layout,
+                            rd->pipelines_layout,
                             0,
                             1,
                             &frame->descriptor_set,
@@ -882,18 +939,22 @@ static bool rd_update(Renderer *rd, PlatformApi plat_api, Arena *scratch) {
     return true;
 }
 
+static bool rd_render_grid(Renderer *rd) {
+    ZoneScopedN("render_grid");
+    VkCommandBuffer *cmd_buffer = &rd->frames[rd->frame_index].cmd_buffer;
+
+    vkCmdBindPipeline(*cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, rd->grid_pipeline.handle);
+    vkCmdDraw(*cmd_buffer, 3, 1, 0, 0);
+    return true;
+}
+
 static bool rd_render_cloud(Renderer *rd) {
     ZoneScopedN("frame_command");
     VkCommandBuffer *cmd_buffer = &rd->frames[rd->frame_index].cmd_buffer;
 
-    vkCmdBindPipeline(*cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, rd->pipeline.handle);
+    vkCmdBindPipeline(*cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, rd->point_pipeline.handle);
     VkDeviceSize offsets[] = {0};
     vkCmdBindVertexBuffers(*cmd_buffer, 0, 1, &rd->point_buffer.handle, offsets);
-
-    VkViewport vp = {0., (f32)rd->swapchain.extent.height, (f32)rd->swapchain.extent.width, -(f32)rd->swapchain.extent.height, 0., 1.}; // vulkan ndc y down
-    VkRect2D scissor = {{0, 0}, rd->swapchain.extent};
-    vkCmdSetViewport(*cmd_buffer, 0., 1., &vp);
-    vkCmdSetScissor(*cmd_buffer, 0., 1., &scissor);
 
     vkCmdDraw(*cmd_buffer, 160 * 160, 1, 0, 0);
     return true;

@@ -51,6 +51,7 @@ typedef struct RdPipeline {
 
 typedef struct RdGlobalUniform {
     m_mat4 view_proj;
+    m_mat4 view_proj_inv;
 } RdGlobalUniform;
 
 typedef struct Renderer {
@@ -78,7 +79,9 @@ typedef struct Renderer {
 
     RdHostBuffer point_buffer;
 
-    RdPipeline pipeline;
+    VkPipelineLayout pipelines_layout;
+    RdPipeline point_pipeline;
+    RdPipeline grid_pipeline;
 } Renderer;
 
 bool create_buffer(VkDevice device, VkPhysicalDevice physical_device, VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, VkSharingMode sharing_mode, u32 queue_family_index_count, const u32 *p_queue_family_indices, VkBuffer *buffer, VkDeviceMemory *memory);

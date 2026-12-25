@@ -59,7 +59,7 @@ static bool camera_init(Camera *camera) {
     return true;
 }
 
-const i32 radius = 5;
+const i32 radius = 10;
 static bool camera_update(Camera *camera, f64 delta_time) {
     ZoneScopedN("camera_update");
     camera->elapsed += delta_time;
@@ -77,5 +77,6 @@ static bool camera_get_globals(Camera *camera, Size size, RdGlobalUniform *out) 
     m_mat4 proj = m_perspective_m4(camera->fov_deg, aspect_ratio, camera->near, camera->far);
     m_mat4 view = m_look_at(camera->position, m_vec3{}, m_vec3{0., 0., 1.});
     out->view_proj = m_mul_mat4(proj, view);
+    out->view_proj_inv = m_inv_m4(out->view_proj);
     return true;
 }
