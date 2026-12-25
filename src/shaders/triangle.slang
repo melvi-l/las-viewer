@@ -32,6 +32,36 @@ VertexOutput vertexMain(uint vertexID : SV_VertexID) {
     return output;
 }
 
+static const float ideal_px_spacing = 20.0;
+struct GridLevel {
+    float world_cell_size;
+    float line_px_width;
+    float opacity;
+}
+
+static const uint LOD_COUNT = 5;
+static const GridLevel lod[LOD_COUNT] = {
+    {  0.1, 1.0, 0.2},
+    {  0.2, 1.0, 0.3},
+    {  1.0, 2.0, 0.4},
+    { 10.0, 2.0, 0.6},
+    {100.0, 3.0, 0.8},
+};
+
+float get_grid_pattern(float2 position, GridLevel level) {
+    float2 uv = position.xy / level.world_cell_size;
+    float2 dist = abs(frac(uv + 0.5) - 0.5);
+    float2 pixel_dist = dist / fwidth(uv);
+
+    float d = min(pixel_dist.x, pixel_dist.y);
+    float half_width = level.line_px_width * 0.5;
+    
+    return level.opacity * (1.0 - smoothstep(
+        half_width - 0.5,
+        half_width + 0.5,
+        d
+    ));
+}
 [shader("fragment")]
 float4 fragmentMain(VertexOutput input) : SV_Target0 {
     float3 near = input.near, far = input.far;
@@ -49,16 +79,25 @@ float4 fragmentMain(VertexOutput input) : SV_Target0 {
         s.y
     );
 
-    // checkerboard
-    float cell_size = .5;
-    int2 cell = int2(floor(position.xy / cell_size));
-    int parity = (cell.x + cell.y) & 1;
+    // lod selection
+    float2 footprint = fwidth(position.xy);
+    // float world_per_pixel = max(footprint.x, footprint.y);
+    // float ideal_world_spacing = ideal_px_spacing * world_per_pixel;
+    // uint lower = 0;
+    // [unroll]
+    // for (uint i = 0; i < LOD_COUNT - 1; i++) {
+    //     lower = ideal_world_spacing >= lod[i].world_cell_size ? i : lower;
+    // }
+    // uint upper = lower + 1;
+    // 
+    // float small = get_grid_pattern(position.xy, lod[lower]);
+    // float big = get_grid_pattern(position.x, footprint, lod[upper]);
+
+    // float grid = max(small, big);
     
-    float3 color = lerp(
-        base,
-        float3(0, 0, 0),
-        float(parity)
-    );
+    float grid = max(get_grid_pattern(position.xy, lod[2]), get_grid_pattern(position.xy, lod[1]));
+
+    float3 color = base * grid;
 
     // attenuation
     float attenuation = distance(position, near); 
