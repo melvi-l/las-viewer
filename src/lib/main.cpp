@@ -18,10 +18,10 @@ void lib_load(Application *app) {
         app->cloud = {};
         printf("Hello, Lib !\n");
         app->renderer.is_init = true;
+        cd_init(&app->cloud);
+        camera_init(&app->camera);
+        memcpy(app->renderer.point_buffer.mapped_memory, app->cloud.points, app->renderer.point_buffer.size);
     }
-
-    cd_init(&app->cloud);
-    memcpy(app->renderer.point_buffer.mapped_memory, app->cloud.points, app->renderer.point_buffer.count);
 }
 void lib_unload(Application *app) {
     (void)app;
@@ -30,13 +30,18 @@ void lib_unload(Application *app) {
 void lib_update(Application *app, f64 delta_time) {
     ZoneScopedN("lib_update");
     cd_update(&app->cloud, delta_time);
+    camera_update(&app->camera, delta_time);
+    Size size = app->platform.api.get_framebuffer_size(&app->platform);
+    camera_get_globals(&app->camera, size, &app->renderer.global_uniform);
     {
         ZoneScopedN("cloud_transfert")
-            memcpy(app->renderer.point_buffer.mapped_memory, app->cloud.points, app->renderer.point_buffer.count);
+        // memcpy(app->renderer.point_buffer.mapped_memory, app->cloud.points, app->renderer.point_buffer.size);
     }
+
     rd_update(&app->renderer, app->platform.api, app->scratch);
 
     u32 image_index = rd_begin_frame(&app->renderer);
+
     rd_render_cloud(&app->renderer);
     rd_end_frame(&app->renderer, image_index);
 }

@@ -12,6 +12,7 @@ typedef struct Application {
     Arena *scratch;
     Renderer renderer;
     Platform platform;
+    Camera camera;
     Cloud cloud;
 } Application;
 

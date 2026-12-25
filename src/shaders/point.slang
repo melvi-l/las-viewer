@@ -1,3 +1,8 @@
+struct UniformBuffer {
+    float4x4 view_proj;
+};
+ConstantBuffer<UniformBuffer> ubo;
+
 struct VertexInput {
     [[vk::location(0)]]
     int3 position;
@@ -22,7 +27,7 @@ VertexOutput vertexMain(VertexInput input) {
     VertexOutput output;
 
     float3 position = float3(input.position) / 32767.0;
-    output.position = float4(position, 1.0);
+    output.position = mul(ubo.view_proj, float4(position, 1.0));
 
     output.color = clamp(
         float4(input.color) / 255,

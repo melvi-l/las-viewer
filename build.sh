@@ -221,6 +221,7 @@ build_shaders() {
 
     slangc \
       "$shader" \
+      -matrix-layout-column-major \
       -target spirv \
       -profile spirv_1_4 \
       -emit-spirv-directly \

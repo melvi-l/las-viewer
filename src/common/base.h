@@ -2,7 +2,7 @@
 #define BASE_H
 
 #ifndef _GNU_SOURCE
-#define _GNU_SOURCE
+    #define _GNU_SOURCE
 #endif
 
 #include <assert.h>
@@ -49,7 +49,7 @@ typedef double f64;
 
 // @log
 #ifndef LOG_MODULE
-#define LOG_MODULE "GLOBAL"
+    #define LOG_MODULE "GLOBAL"
 #endif
 
 #define LOG(fmt, ...) printf("[" LOG_MODULE "] " fmt "\n", ##__VA_ARGS__)
@@ -414,8 +414,7 @@ static inline u64 write_ring(u8 *ring, u64 ring_position, u64 ring_size, u8 *dat
 
 f64 now_milliseconds();
 
-#ifdef BASE_IMPLEMENTATION
-
+#if true
 Arena *arena_create(size_t block_size) {
     Arena *arena = (Arena *)malloc(sizeof(Arena));
     assert(arena != NULL);
@@ -649,4 +648,298 @@ bool timer_tick(Timer *timer) {
 }
 
 #endif // BASE_IMPLEMENTATION
+
+// @math
+
+/* hmm copy basically
+ * angle are turn based
+ * matrices are column-major */
+
+// determine base math lib -> just math.h for now
+#define MM_USE_STD
+#ifdef MM_USE_STD
+    #include <math.h>
+    #define MM_TURN_TO_RAD(turn) (turn * 2 * (f32)M_PI)
+    #define MM_DEG_TO_TURN(deg) (deg / 360)
+    #define MM_TAN(x) (tanf(MM_TURN_TO_RAD(x)))
+    #define MM_COS(x) (cosf(MM_TURN_TO_RAD(x)))
+    #define MM_SIN(x) (sinf(MM_TURN_TO_RAD(x)))
+    #define MM_SQRT sqrtf
+#endif
+
+// determine simd usage
+#ifndef MM_FORCE_NO_SIMD
+    #ifdef _MSC_VER /* MSVC supports SSE in amd64 mode or _M_IX86_FP >= 1 (2 means SSE2) */
+        #if defined(_M_AMD64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 1)
+            #define MM_USE_SIMD_SSE 1
+        #endif
+    #else              /* not MSVC, probably GCC, clang, icc or something that doesn't support SSE anyway */
+        #ifdef __SSE__ /* they #define __SSE__ if it's supported */
+            #define MM_USE_SIMD_SSE 1
+        #endif /*  __SSE__ */
+    #endif     /* not _MSC_VER */
+    #ifdef __ARM_NEON
+        #define MM_USE_SIMD_NEON 1
+    #endif /* NEON Supported */
+#endif     /* #ifndef MM_FORCE_NO_SIMD */
+// import
+#ifdef MM_USE_SIMD_SSE
+    #include <xmmintrin.h>
+#endif
+#ifdef HANDMADE_MATH__USE_NEON
+    #include <arm_neon.h>
+#endif
+
+// anonymous structs in unions: supported by all target compilers, but not ISO C++
+#if defined(__GNUC__) || defined(__clang__)
+    #pragma GCC diagnostic push
+    #pragma GCC diagnostic ignored "-Wpedantic"
+#endif
+
+typedef union m_vec2 {
+    struct {
+        f32 x, y;
+    };
+    struct {
+        f32 u, v;
+    };
+    struct {
+        f32 width, height;
+    };
+    f32 element[2];
+} m_vec2;
+
+typedef union m_vec3 {
+    struct {
+        f32 x, y, z;
+    };
+    struct {
+        f32 u, v, w;
+    };
+    struct {
+        f32 r, g, b;
+    };
+    f32 elements[3];
+} m_vec3;
+
+typedef union m_vec4 {
+    struct {
+        f32 x, y, z, w;
+    };
+    struct {
+        f32 r, g, b, a;
+    };
+    f32 element[4];
+
+#ifdef MM_USE_SIMD_SSE
+    __m128 SSE;
+#endif
+#ifdef MM_USE_SIMD_NEON
+    f3232x4_t NEON;
+#endif
+} m_vec4;
+
+#if defined(__GNUC__) || defined(__clang__)
+    #pragma GCC diagnostic pop
+#endif
+
+typedef union m_mat4 {
+    f32 elements[4][4];
+    m_vec4 columns[4];
+} m_mat4;
+
+static inline f32 m_sqrt(f32 f) {
+    f32 result;
+#ifdef MM_USE_SIMD_SSE
+    __m128 in = _mm_set_ss(f);
+    __m128 out = _mm_sqrt_ss(in);
+    result = _mm_cvtss_f32(out);
+#elif defined(MM_USE_SIMD_NEON)
+    f3232x4_t in = vdupq_n_f32(f);
+    f3232x4_t out = vsqrtq_f32(in);
+    result = vgetq_lane_f32(out, 0);
+#else
+    result = MM_SQRT(f);
+#endif
+    return result;
+}
+
+static inline f32 m_inv_sqrt(f32 f) {
+    f32 result;
+    result = 1.0f / m_sqrt(f);
+    return result;
+}
+
+static inline m_vec3 m_add_v3(m_vec3 left, m_vec3 right) {
+    m_vec3 result;
+    result.x = left.x + right.x;
+    result.y = left.y + right.y;
+    result.z = left.z + right.z;
+    return result;
+}
+
+static inline m_vec3 m_sub_v3(m_vec3 left, m_vec3 right) {
+    m_vec3 result;
+    result.x = left.x - right.x;
+    result.y = left.y - right.y;
+    result.z = left.z - right.z;
+    return result;
+}
+
+static inline m_vec4 m_add_v4(m_vec4 left, m_vec4 rigth) {
+    m_vec4 result;
+
+#ifdef MM_USE_SIMD_SSE
+    result.SSE = _mm_add_ps(left.SSE, rigth.SSE);
+#elif defined(MM_USE_SIMD_NEON)
+    result.NEON = vaddq_f32(left.NEON, right.NEON);
+#else
+    result.X = left.x + right.x;
+    result.Y = left.y + right.y;
+    result.Z = left.z + right.z;
+    result.W = left.w + right.w;
+#endif
+
+    return result;
+}
+
+static inline m_vec3 m_scamul_v3f(m_vec3 vec3, f32 f) {
+    m_vec3 result;
+    result.x = vec3.x * f;
+    result.y = vec3.y * f;
+    result.z = vec3.z * f;
+    return result;
+}
+
+static inline m_vec3 m_mul_v3(m_vec3 left, m_vec3 right) {
+    m_vec3 result;
+    result.x = left.x * right.x;
+    result.y = left.y * right.y;
+    result.z = left.z * right.z;
+    return result;
+}
+
+static inline f32 m_dot_v3(m_vec3 left, m_vec3 right) {
+    return (left.x * right.x) + (left.y * right.y) + (left.z * right.z);
+}
+
+static inline m_vec3 m_cross_v3(m_vec3 left, m_vec3 right) {
+    m_vec3 result;
+    result.x = (left.y * right.z) - (left.z * right.y);
+    result.y = (left.z * right.x) - (left.x * right.z);
+    result.z = (left.x * right.y) - (left.y * right.x);
+    return result;
+}
+
+static inline m_vec3 m_norm_v3(m_vec3 vec3) {
+    return m_scamul_v3f(vec3, m_inv_sqrt(m_dot_v3(vec3, vec3)));
+}
+
+static inline m_vec4 m_linear_combine_m4_v4(m_mat4 mat4, m_vec4 vec4) {
+    m_vec4 result;
+#ifdef MM_USE_SIMD_SSE
+    result.SSE = _mm_mul_ps(_mm_shuffle_ps(vec4.SSE, vec4.SSE, 0x00), mat4.columns[0].SSE);
+    result.SSE = _mm_add_ps(result.SSE, _mm_mul_ps(_mm_shuffle_ps(vec4.SSE, vec4.SSE, 0x55), mat4.columns[1].SSE));
+    result.SSE = _mm_add_ps(result.SSE, _mm_mul_ps(_mm_shuffle_ps(vec4.SSE, vec4.SSE, 0xaa), mat4.columns[2].SSE));
+    result.SSE = _mm_add_ps(result.SSE, _mm_mul_ps(_mm_shuffle_ps(vec4.SSE, vec4.SSE, 0xff), mat4.columns[3].SSE));
+#elif defined(MM_USE_SIMD_NEON)
+    result.NEON = vmulq_laneq_f32(mat4.columns[0].NEON, vec4.NEON, 0);
+    result.NEON = vfmaq_laneq_f32(result.NEON, mat4.columns[1].NEON, vec4.NEON, 1);
+    result.NEON = vfmaq_laneq_f32(result.NEON, mat4.columns[2].NEON, vec4.NEON, 2);
+    result.NEON = vfmaq_laneq_f32(result.NEON, mat4.columns[3].NEON, vec4.NEON, 3);
+#else
+    result.x = vec4.elements[0] * mat4.columns[0].x;
+    result.y = vec4.elements[0] * mat4.columns[0].y;
+    result.z = vec4.elements[0] * mat4.columns[0].z;
+    result.w = vec4.elements[0] * mat4.columns[0].w;
+
+    result.x += vec4.elements[1] * mat4.columns[1].x;
+    result.y += vec4.elements[1] * mat4.columns[1].y;
+    result.z += vec4.elements[1] * mat4.columns[1].z;
+    result.w += vec4.elements[1] * mat4.columns[1].w;
+
+    result.x += vec4.elements[2] * mat4.columns[2].x;
+    result.y += vec4.elements[2] * mat4.columns[2].y;
+    result.z += vec4.elements[2] * mat4.columns[2].z;
+    result.w += vec4.elements[2] * mat4.columns[2].w;
+
+    result.x += vec4.elements[3] * mat4.columns[3].x;
+    result.y += vec4.elements[3] * mat4.columns[3].y;
+    result.z += vec4.elements[3] * mat4.columns[3].z;
+    result.w += vec4.elements[3] * mat4.columns[3].w;
+#endif
+
+    return result;
+}
+
+static inline m_mat4 m_add_mat4(m_mat4 left, m_mat4 right) {
+    m_mat4 result;
+
+    result.columns[0] = m_add_v4(left.columns[0], right.columns[0]);
+    result.columns[1] = m_add_v4(left.columns[1], right.columns[1]);
+    result.columns[2] = m_add_v4(left.columns[2], right.columns[2]);
+    result.columns[3] = m_add_v4(left.columns[3], right.columns[3]);
+
+    return result;
+}
+
+static inline m_mat4 m_mul_mat4(m_mat4 left, m_mat4 right) {
+    m_mat4 result;
+
+    result.columns[0] = m_linear_combine_m4_v4(left, right.columns[0]);
+    result.columns[1] = m_linear_combine_m4_v4(left, right.columns[1]);
+    result.columns[2] = m_linear_combine_m4_v4(left, right.columns[2]);
+    result.columns[3] = m_linear_combine_m4_v4(left, right.columns[3]);
+
+    return result;
+}
+
+static inline m_mat4 m_look_at(m_vec3 eye, m_vec3 center, m_vec3 up) {
+    m_vec3 f = m_norm_v3(m_sub_v3(center, eye));
+    m_vec3 s = m_norm_v3(m_cross_v3(f, up));
+    m_vec3 u = m_cross_v3(s, f);
+    m_mat4 result;
+
+    result.columns[0] = m_vec4{s.x, u.x, -f.x, 0.0f};
+    result.columns[1] = m_vec4{s.y, u.y, -f.y, 0.0f};
+    result.columns[2] = m_vec4{s.z, u.z, -f.z, 0.0f};
+    result.columns[3] = m_vec4{-m_dot_v3(s, eye), -m_dot_v3(u, eye), m_dot_v3(f, eye), 1.0f};
+
+    return result;
+}
+
+/* right-handed ; zero to one */
+static inline m_mat4 m_perspective_m4(f32 fov_deg, f32 aspect_ratio, f32 near, f32 far) {
+    m_mat4 result = {0};
+
+    f32 cotan = 1.0f / MM_TAN(MM_DEG_TO_TURN(fov_deg) / 2.0f);
+    result.elements[0][0] = cotan / aspect_ratio;
+    result.elements[1][1] = cotan;
+    result.elements[2][3] = -1.0f;
+
+    result.elements[2][2] = far / (near - far);
+    result.elements[3][2] = near * far / (near - far);
+
+    return result;
+}
+
+static inline void m_print_v2(m_vec2 vec2) {
+    printf("[%.3f, %.3f]\n", vec2.x, vec2.y);
+}
+
+static inline void m_print_v3(m_vec3 vec3) {
+    printf("[%.3f, %.3f, %.3f]\n", vec3.x, vec3.y, vec3.z);
+}
+
+static inline void m_print_v4(m_vec4 vec4) {
+    printf("[%.3f, %.3f, %.3f, %.3f]\n", vec4.x, vec4.y, vec4.z, vec4.w);
+}
+
+static inline void m_print_m4(m_mat4 mat4) {
+    printf("[%.3f, %.3f, %.3f, %.3f]\n", mat4.elements[0][0], mat4.elements[1][0], mat4.elements[2][0], mat4.elements[3][0]);
+    printf("[%.3f, %.3f, %.3f, %.3f]\n", mat4.elements[0][1], mat4.elements[1][1], mat4.elements[2][1], mat4.elements[3][1]);
+    printf("[%.3f, %.3f, %.3f, %.3f]\n", mat4.elements[0][2], mat4.elements[1][2], mat4.elements[2][2], mat4.elements[3][2]);
+    printf("[%.3f, %.3f, %.3f, %.3f]\n", mat4.elements[0][3], mat4.elements[1][3], mat4.elements[2][3], mat4.elements[3][3]);
+}
+
 #endif // BASE_H

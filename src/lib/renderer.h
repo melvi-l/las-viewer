@@ -22,18 +22,7 @@ typedef struct RdSwapchain {
 } RdSwapchain;
 
 // drawn
-typedef struct RdFrameContext {
-    VkCommandPool pool;
-    VkCommandBuffer cmd_buffer;
-    VkFence render_fence;
-    VkSemaphore acquire_sema;
-} RdFrameContext;
-
-typedef struct RdPipeline {
-    VkPipeline handle;
-    VkPipelineLayout layout;
-} RdPipeline;
-
+//
 typedef struct RdHostBuffer {
     VkBuffer handle;
     VkDeviceMemory memory;
@@ -43,6 +32,26 @@ typedef struct RdHostBuffer {
 
     void *mapped_memory;
 } RdHostBuffer;
+
+typedef struct RdFrameContext {
+    VkCommandPool pool;
+    VkCommandBuffer cmd_buffer;
+
+    VkDescriptorSet descriptor_set;
+    RdHostBuffer uniform_buffer;
+
+    VkFence render_fence;
+    VkSemaphore acquire_sema;
+} RdFrameContext;
+
+typedef struct RdPipeline {
+    VkPipeline handle;
+    VkPipelineLayout layout;
+} RdPipeline;
+
+typedef struct RdGlobalUniform {
+    m_mat4 view_proj;
+} RdGlobalUniform;
 
 typedef struct Renderer {
     bool is_init;
@@ -63,7 +72,13 @@ typedef struct Renderer {
     u32 frame_index;
     RdFrameContext *frames;
 
+    RdGlobalUniform global_uniform;
+    VkDescriptorPool descriptor_pool;
+    VkDescriptorSetLayout descriptor_layout;
+
     RdHostBuffer point_buffer;
 
     RdPipeline pipeline;
 } Renderer;
+
+bool create_buffer(VkDevice device, VkPhysicalDevice physical_device, VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, VkSharingMode sharing_mode, u32 queue_family_index_count, const u32 *p_queue_family_indices, VkBuffer *buffer, VkDeviceMemory *memory);

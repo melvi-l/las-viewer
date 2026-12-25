@@ -306,8 +306,8 @@ static bool rd_create_swapchain(Renderer *rd, PlatformApi plat_api, Arena *scrat
 
     VkSurfaceCapabilitiesKHR capabilities;
     vkGetPhysicalDeviceSurfaceCapabilitiesKHR(rd->physical_device, rd->surface, &capabilities);
+    rd->framebuffer_size = plat_api.get_framebuffer_size(plat_api.context);
     if (capabilities.currentExtent.width == UINT32_MAX) {
-        rd->framebuffer_size = plat_api.get_framebuffer_size(plat_api.context);
         s.extent = {.width = CLAMP(rd->framebuffer_size.width, capabilities.minImageExtent.width, capabilities.maxImageExtent.width),
                     .height = CLAMP(rd->framebuffer_size.height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height)};
     } else {
@@ -389,11 +389,7 @@ static bool rd_create_swapchain(Renderer *rd, PlatformApi plat_api, Arena *scrat
           "Vulkan error: unable to get swapchain image count");
 
     // allocate only on initialization (suppose count will not change)
-    if (is_recreating) {
-        if (NEVER(s.image_count != rd->swapchain.image_count)) {
-            // TODO;
-            return false;
-        };
+    if (is_recreating && ALWAYS(s.image_count == rd->swapchain.image_count)) {
         s.images = rd->swapchain.images;
         s.image_views = rd->swapchain.image_views;
         s.present_semas = rd->swapchain.present_semas;
@@ -403,6 +399,11 @@ static bool rd_create_swapchain(Renderer *rd, PlatformApi plat_api, Arena *scrat
         s.image_views = ARENA_PUSH_ARRAY(rd->arena, s.image_count, VkImageView);
         s.present_semas = ARENA_PUSH_ARRAY(rd->arena, s.image_count, VkSemaphore);
         printf("[VK]::Swapchain (image, image_views and presentation_sema)\n");
+    }
+
+    for (u32 i = 0; i < s.image_count; ++i) {
+        s.image_views[i] = VK_NULL_HANDLE;
+        s.present_semas[i] = VK_NULL_HANDLE;
     }
 
     vkGetSwapchainImagesKHR(rd->device, s.handle, &s.image_count, s.images);
@@ -469,6 +470,21 @@ static bool rd_create_frame_context(Renderer *rd) {
     u32 frame_count = rd->inflight_count;
     RdFrameContext *frames = ARENA_PUSH_ARRAY(rd->arena, frame_count, RdFrameContext);
 
+    VkDescriptorSetLayout descriptor_layouts[10];
+    for (u32 i = 0; i < rd->inflight_count; i++) {
+        descriptor_layouts[i] = rd->descriptor_layout;
+    }
+    VkDescriptorSet descriptor_sets[10]; // 10 always over inflight_count
+    VkDescriptorSetAllocateInfo descriptor_allocate_info = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool = rd->descriptor_pool,
+        .descriptorSetCount = rd->inflight_count,
+        .pSetLayouts = descriptor_layouts,
+    };
+    VKTRY(
+        vkAllocateDescriptorSets(rd->device, &descriptor_allocate_info, descriptor_sets),
+        "[VK] Unable to allocate uniform descriptor sets");
+
     for (u32 i = 0; i < frame_count; i++) {
         VkCommandPoolCreateInfo pool_info = {
             .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
@@ -483,6 +499,43 @@ static bool rd_create_frame_context(Renderer *rd) {
             .commandBufferCount = 1};
         VKTRY(vkAllocateCommandBuffers(rd->device, &alloc_info, &frames[i].cmd_buffer),
               "[VK] Failed to allocate graphic command buffers");
+
+        frames[i].descriptor_set = descriptor_sets[i];
+        RdHostBuffer ub = {};
+        ub.count = 1;
+        ub.size = ub.count * sizeof(RdGlobalUniform);
+        if (!create_buffer(
+                rd->device,
+                rd->physical_device,
+                ub.size,
+                VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                VK_SHARING_MODE_EXCLUSIVE,
+                0,
+                NULL,
+                &ub.handle,
+                &ub.memory)) {
+            return false;
+        };
+        VKTRY(vkMapMemory(rd->device, ub.memory, 0, ub.size, 0, &ub.mapped_memory),
+              "[VK] Unable to map memory");
+        frames[i].uniform_buffer = ub;
+        VkDescriptorBufferInfo buffer_info = {
+            .buffer = ub.handle,
+            .offset = 0,
+            .range = sizeof(RdGlobalUniform),
+        };
+
+        printf("frames[i].descriptor_set: %p\n", (void *)frames[i].descriptor_set);
+        VkWriteDescriptorSet descriptor_write = {
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = frames[i].descriptor_set,
+            .dstBinding = 0,
+            .dstArrayElement = 0,
+            .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+            .pBufferInfo = &buffer_info};
+        vkUpdateDescriptorSets(rd->device, 1, &descriptor_write, 0, NULL);
 
         VkFenceCreateInfo render_fence_info = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT};
         VKTRY(vkCreateFence(rd->device, &render_fence_info, NULL, &frames[i].render_fence),
@@ -565,6 +618,40 @@ static bool rd_create_point_buffer(Renderer *rd, u64 count, u32 element_size) {
           "[VK] Unable to map memory");
 
     rd->point_buffer = buffer;
+    return true;
+}
+
+static bool rd_create_descriptors(Renderer *rd) {
+    // engine
+    VkDescriptorSetLayoutBinding bindings[1] = {
+        {.binding = 0,
+         .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+         .descriptorCount = 1,
+         .stageFlags = VK_SHADER_STAGE_VERTEX_BIT},
+    };
+    VkDescriptorSetLayoutCreateInfo layout_info = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount = 1,
+        .pBindings = bindings};
+    VKTRY(
+        vkCreateDescriptorSetLayout(rd->device, &layout_info, NULL, &rd->descriptor_layout),
+        "Vulkan error: Failed to create engine uniform descriptor layout");
+
+    VkDescriptorPoolSize pool_size[1] = {
+        {.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+         .descriptorCount = rd->inflight_count}};
+    VkDescriptorPoolCreateInfo pool_info = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
+        .maxSets = rd->inflight_count,
+        .poolSizeCount = 1,
+        .pPoolSizes = pool_size};
+    VKTRY(vkCreateDescriptorPool(rd->device, &pool_info, NULL, &rd->descriptor_pool), "Vulkan error: Failed to create engine uniform descriptor pool");
+
+    // per pass
+    // per material ??
+    // per object ??
+
     return true;
 }
 
@@ -664,6 +751,8 @@ static bool rd_create_pipeline(Renderer *rd, Arena *scratch) {
     }
     VkPipelineLayoutCreateInfo pipeline_layout_info = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = 1,
+        .pSetLayouts = &rd->descriptor_layout,
         .pushConstantRangeCount = 0};
     VKTRY(vkCreatePipelineLayout(rd->device, &pipeline_layout_info, NULL, &p.layout),
           "Vulkan error: Failed to create pipeline layout");
@@ -688,9 +777,8 @@ static bool rd_create_pipeline(Renderer *rd, Arena *scratch) {
         .renderPass = NULL,
     };
     if (rd->pipeline.handle != VK_NULL_HANDLE) {
-        vkDeviceWaitIdle(rd->device);
-        vkDestroyPipeline(rd->device, p.handle, NULL);
-        printf("[VK] recreating pipeline...\n");
+        VKTRY(vkDeviceWaitIdle(rd->device), "[VK] failed to wait for device idle in order to dispose pipeline ressource");
+        vkDestroyPipeline(rd->device, rd->pipeline.handle, NULL);
     } else {
         printf("[VK]::Pipeline\n");
     }
@@ -714,6 +802,7 @@ static bool rd_init(Renderer *rd, PlatformApi plat_api, Arena *scratch) {
            rd_create_queue(rd, scratch) &&
            rd_create_logical_device(rd) &&
            rd_create_swapchain(rd, plat_api, scratch) &&
+           rd_create_descriptors(rd) &&
            rd_create_frame_context(rd) &&
            rd_create_point_buffer(rd, max_point_count, sizeof(Point)) &&
            rd_create_pipeline(rd, scratch);
@@ -768,6 +857,15 @@ static u32 rd_begin_frame(Renderer *rd) {
 
     vkCmdBeginRendering(*cmd_buffer, &rendering_info);
 
+    vkCmdBindDescriptorSets(*cmd_buffer,
+                            VK_PIPELINE_BIND_POINT_GRAPHICS,
+                            rd->pipeline.layout,
+                            0,
+                            1,
+                            &frame->descriptor_set,
+                            0,
+                            NULL);
+    memcpy(frame->uniform_buffer.mapped_memory, &rd->global_uniform, sizeof(RdGlobalUniform));
     return image_index;
 }
 
@@ -792,12 +890,12 @@ static bool rd_render_cloud(Renderer *rd) {
     VkDeviceSize offsets[] = {0};
     vkCmdBindVertexBuffers(*cmd_buffer, 0, 1, &rd->point_buffer.handle, offsets);
 
-    VkViewport vp = {0., 0., (f32)rd->swapchain.extent.width, (f32)rd->swapchain.extent.height, 0., 1.};
+    VkViewport vp = {0., (f32)rd->swapchain.extent.height, (f32)rd->swapchain.extent.width, -(f32)rd->swapchain.extent.height, 0., 1.}; // vulkan ndc y down
     VkRect2D scissor = {{0, 0}, rd->swapchain.extent};
     vkCmdSetViewport(*cmd_buffer, 0., 1., &vp);
     vkCmdSetScissor(*cmd_buffer, 0., 1., &scissor);
 
-    vkCmdDraw(*cmd_buffer, 32 * 32, 1, 0, 0);
+    vkCmdDraw(*cmd_buffer, 160 * 160, 1, 0, 0);
     return true;
 }
 

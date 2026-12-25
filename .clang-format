@@ -8,6 +8,9 @@ IndentWidth: 4
 ContinuationIndentWidth: 4
 TabWidth: 4
 
+# Indente les directives préprocesseur (#ifdef, #include...) imbriquées
+IndentPPDirectives: BeforeHash
+
 # Évite certains réarrangements agressifs
 BinPackArguments: false
 BinPackParameters: false
