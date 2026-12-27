@@ -13,6 +13,7 @@ typedef struct Application {
     Renderer renderer;
     Platform platform;
     Camera camera;
+    Grid grid;
     Cloud cloud;
 } Application;
 

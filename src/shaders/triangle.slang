@@ -1,6 +1,20 @@
+[Flags]
+enum ShaderFlags : uint {
+    X_ENABLED = 1u << 0,
+    Y_ENABLED = 1u << 1,
+    GRID = 1u << 2,
+};
+struct GridParams {
+    float ideal_spacing; // computed once per frame on CPU from viewport center
+    uint flags;
+    bool enabled(ShaderFlags flag) {
+        return (flags & uint(flag)) != 0u;
+    }
+}
 struct UniformBuffer {
     float4x4 view_proj;
     float4x4 view_proj_inv;
+    GridParams grid_params;
 };
 ConstantBuffer<UniformBuffer> ubo;
 
@@ -16,7 +30,6 @@ static const float2 positions[3] =
     float2(3.,  -1),
     float2(-1.,  3),
 };
-
 [shader("vertex")]
 VertexOutput vertexMain(uint vertexID : SV_VertexID) {
     float2 clipSpace = positions[vertexID];
@@ -32,13 +45,11 @@ VertexOutput vertexMain(uint vertexID : SV_VertexID) {
     return output;
 }
 
-static const float ideal_px_spacing = 20.0;
 struct GridLevel {
     float world_cell_size;
     float line_px_width;
     float opacity;
 }
-
 static const uint LOD_COUNT = 5;
 static const GridLevel lod[LOD_COUNT] = {
     {  0.1, 1.0, 0.2},
@@ -47,60 +58,88 @@ static const GridLevel lod[LOD_COUNT] = {
     { 10.0, 2.0, 0.6},
     {100.0, 3.0, 0.8},
 };
-
-float get_grid_pattern(float2 position, GridLevel level) {
-    float2 uv = position.xy / level.world_cell_size;
-    float2 dist = abs(frac(uv + 0.5) - 0.5);
-    float2 pixel_dist = dist / fwidth(uv);
+static const float low_threshold_spacing = 1., high_threshold_spacing = 8.;
+float get_grid_pattern(float2 position, float2 footprint, GridLevel level) {
+    float2 derivatives = footprint / max(level.world_cell_size, eps);
+    float2 dist = abs(frac(position / level.world_cell_size + 0.5) - 0.5);
+    float2 pixel_dist = dist / max(derivatives, float2(eps, eps));
 
     float d = min(pixel_dist.x, pixel_dist.y);
     float half_width = level.line_px_width * 0.5;
-    
-    return level.opacity * (1.0 - smoothstep(
+    float coverage = 1.0 - smoothstep(
         half_width - 0.5,
         half_width + 0.5,
         d
-    ));
+    );
+
+    float pixel_footprint = max(max(footprint.x, footprint.y), eps);
+    float visibility = smoothstep(low_threshold_spacing, high_threshold_spacing, level.world_cell_size / pixel_footprint);
+
+    return coverage * level.opacity * visibility;
 }
+
+struct AxisParams {
+    float line_px_width;
+    float3 x_color;
+    float3 y_color;
+};
+static const AxisParams axis_params = {
+    1.,
+    float3(1,0,0),
+    float3(0,1,0),
+};
+
+static const float eps = 1e-6;
+
 [shader("fragment")]
 float4 fragmentMain(VertexOutput input) : SV_Target0 {
     float3 near = input.near, far = input.far;
-    
+
+    // @grid
     // plane point
     float t = - near.z / (far.z - near.z);
-    if (t < 0 || t > 1) discard;
     float3 position = near + (far - near) * t;
+    float2 footprint = fwidth(position.xy);
+    if (t < 0 || t > 1) discard;
 
     // color
     float2 s = step(0.0, position.xy);
-    float3 base = lerp(
-        lerp(float3(0, 0, 1), float3(1, 1, 0), s.x),
-        lerp(float3(0, 1, 0), float3(1, 0, 0), s.x),
-        s.y
-    );
+    float3 color = float3(0);
 
-    // lod selection
-    float2 footprint = fwidth(position.xy);
-    // float world_per_pixel = max(footprint.x, footprint.y);
-    // float ideal_world_spacing = ideal_px_spacing * world_per_pixel;
-    // uint lower = 0;
-    // [unroll]
-    // for (uint i = 0; i < LOD_COUNT - 1; i++) {
-    //     lower = ideal_world_spacing >= lod[i].world_cell_size ? i : lower;
-    // }
-    // uint upper = lower + 1;
-    // 
-    // float small = get_grid_pattern(position.xy, lod[lower]);
-    // float big = get_grid_pattern(position.x, footprint, lod[upper]);
+    // @grid
+    if (ubo.grid_params.enabled(ShaderFlags.GRID)) {
+        uint lower = 0;
+        [unroll]
+        for (uint i = 0; i < LOD_COUNT - 1; i++) {
+            lower = (ubo.grid_params.ideal_spacing.x >= lod[i].world_cell_size) ? i : lower;
+        }
+        uint upper = lower + 1;
 
-    // float grid = max(small, big);
-    
-    float grid = max(get_grid_pattern(position.xy, lod[2]), get_grid_pattern(position.xy, lod[1]));
+        float grid = max(
+            get_grid_pattern(position.xy, footprint, lod[lower]),
+            get_grid_pattern(position.xy, footprint, lod[upper])
+        );
+        color = float(.5) * grid;
+    }
 
-    float3 color = base * grid;
+    // @axis 
+    float2 axis_px_dist = abs(position.yx) / max(fwidth(position.yx), eps);
+    float2 axis_coverage = float2(1.0) - smoothstep(
+            float2(axis_params.line_px_width * 0.5 - 0.5),
+            float2(axis_params.line_px_width * 0.5 + 0.5),
+            axis_px_dist,
+            );
+    if (ubo.grid_params.enabled(ShaderFlags.X_ENABLED)) {
+        color = lerp(color, axis_params.x_color, axis_coverage.x);
+    }
+    if (ubo.grid_params.enabled(ShaderFlags.Y_ENABLED)) {
+        color = lerp(color, axis_params.y_color, axis_coverage.y);
+    }
 
-    // attenuation
-    float attenuation = distance(position, near); 
+    float dist = distance(position, near);
+    float fade = 1.0 - smoothstep(30.0, 50.0, dist);
 
-    return float4(color / attenuation, 1.);
+    color *= fade;
+
+    return float4(color, 1.);
 }

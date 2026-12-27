@@ -49,9 +49,15 @@ typedef struct RdPipeline {
     VkPipelineLayout layout;
 } RdPipeline;
 
+typedef struct RdGridUniform {
+    f32 ideal_space;
+    u32 flags;
+} RdGridUniform;
+
 typedef struct RdGlobalUniform {
     m_mat4 view_proj;
     m_mat4 view_proj_inv;
+    RdGridUniform grid;
 } RdGlobalUniform;
 
 typedef struct Renderer {

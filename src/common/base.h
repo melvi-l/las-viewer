@@ -665,6 +665,7 @@ bool timer_tick(Timer *timer) {
     #define MM_COS(x) (cosf(MM_TURN_TO_RAD(x)))
     #define MM_SIN(x) (sinf(MM_TURN_TO_RAD(x)))
     #define MM_SQRT sqrtf
+    #define MM_IS_FINITE isfinite
 #endif
 
 // determine simd usage

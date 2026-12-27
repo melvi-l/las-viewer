@@ -20,6 +20,7 @@ void lib_load(Application *app) {
         app->renderer.is_init = true;
         cd_init(&app->cloud);
         camera_init(&app->camera);
+        grid_init(&app->grid);
         memcpy(app->renderer.point_buffer.mapped_memory, app->cloud.points, app->renderer.point_buffer.size);
     }
 }
@@ -31,8 +32,8 @@ void lib_update(Application *app, f64 delta_time) {
     ZoneScopedN("lib_update");
     cd_update(&app->cloud, delta_time);
     camera_update(&app->camera, delta_time);
-    Size size = app->platform.api.get_framebuffer_size(&app->platform);
-    camera_get_globals(&app->camera, size, &app->renderer.global_uniform);
+    grid_update(&app->grid);
+    get_globals(app);
     {
         ZoneScopedN("cloud_transfert")
         // memcpy(app->renderer.point_buffer.mapped_memory, app->cloud.points, app->renderer.point_buffer.size);
