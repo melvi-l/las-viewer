@@ -1,5 +1,7 @@
 #include "plateform.h"
+#include "common/input.h"
 #include "tracy/Tracy.hpp"
+#include <GLFW/glfw3.h>
 #include <vulkan/vulkan_core.h>
 
 // @plateform_vulkan
@@ -33,6 +35,60 @@ void plat_update_framebuffer_size(Platform *plat) {
     plat->framebuffer_size.height = (u32)h;
 }
 
+void cursor_pos_callback(GLFWwindow *window, double xpos, double ypos) {
+    Platform *plat = static_cast<Platform *>(glfwGetWindowUserPointer(window));
+
+    Input input = {.kind = KIND_MOUSEMOVE, .mouse_x = (f32)xpos, .mouse_y = (f32)ypos};
+    input_push(&plat->input_ring, input);
+}
+
+void mouse_button_callback(GLFWwindow *window, int button, int action, int mods) {
+    Platform *plat = static_cast<Platform *>(glfwGetWindowUserPointer(window));
+
+    Input input = {};
+
+    switch (action) {
+    case GLFW_RELEASE:
+        input.kind = KIND_PRESS;
+        break;
+    case GLFW_PRESS:
+        input.kind = KIND_RELEASE;
+        break;
+    default:
+        fprintf(stderr, "[INPUT]: Unknown GLFW action %i", action);
+        break;
+    }
+    
+    switch (button) {
+    case GLFW_MOUSE_BUTTON_1:
+        input.key = MOUSE_LEFT;
+        break;
+    case GLFW_MOUSE_BUTTON_2:
+        input.key = MOUSE_MIDDLE;
+        break;
+    case GLFW_MOUSE_BUTTON_3:
+        input.key = MOUSE_RIGHT;
+        break;
+    default:
+        fprintf(stderr, "[INPUT]: Unknown GLFW key %i", button);
+        break;
+    }
+
+    if (mods & GLFW_MOD_CONTROL)
+        input.modifiers |= MOD_CTRL;
+    if (mods & GLFW_MOD_SHIFT)
+        input.modifiers |= MOD_MAJ;
+    if (mods & GLFW_MOD_ALT)
+        input.modifiers |= MOD_ALT;
+
+    int unknown = mods & ~(GLFW_MOD_CONTROL | GLFW_MOD_SHIFT | GLFW_MOD_ALT);
+    if (unknown) {
+        fprintf(stderr, "Unknown GLFW modifiers: 0x%X\n", (unsigned int)unknown);
+    }
+
+    input_push(&plat->input_ring, input);
+}
+
 bool plat_init(Platform *plat, void *user_data) {
     assert(plat != NULL);
     if (!glfwInit()) {
@@ -47,6 +103,9 @@ bool plat_init(Platform *plat, void *user_data) {
     plat->user_data = user_data;
     glfwSetWindowUserPointer(plat->window, plat);
     plat_update_framebuffer_size(plat);
+
+    glfwSetCursorPosCallback(plat->window, cursor_pos_callback);
+    glfwSetMouseButtonCallback(plat->window, mouse_button_callback);
 
     plat->api = {
         .context = plat,

@@ -1,3 +1,4 @@
+#include "common/input.h"
 #include <vulkan/vulkan_core.h>
 #define BASE_IMPLEMENTATION
 #include "common/api.h"
@@ -30,6 +31,13 @@ void lib_unload(Application *app) {
 }
 void lib_update(Application *app, f64 delta_time) {
     ZoneScopedN("lib_update");
+    {
+        ZoneScopedN("input");
+        Input input;
+        while (input_pop(&app->platform.input_ring, &input)) {
+            input_print(input);
+        }
+    }
     cd_update(&app->cloud, delta_time);
     camera_update(&app->camera, delta_time);
     grid_update(&app->grid);

@@ -2,6 +2,7 @@
 #define PLATFORM_H
 
 #include "common/base.h"
+#include "common/input.h"
 
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
@@ -27,6 +28,7 @@ typedef Size PlatFramebufferSize;
 typedef struct {
     PlatWindow *window;
     PlatFramebufferSize framebuffer_size;
+    InputRing input_ring;
 
     void *user_data;
 

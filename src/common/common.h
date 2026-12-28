@@ -3,6 +3,7 @@
 
 #define BASE_IMPLEMENTATION
 #include "base.h"
+#include "input.h"
 
 #include "host/plateform.h"
 #include "lib/cloud.h"
